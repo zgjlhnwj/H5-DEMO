@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>视频流通过Canvas渲染（修复版）</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#3B82F6',
+                        secondary: '#10B981',
+                        dark: '#1E293B',
+                        light: '#F8FAFC'
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif'],
+                    },
+                }
+            }
+        }
+    </script>
+    <style type="text/tailwindcss">
+        @layer utilities {
+            .content-auto {
+                content-visibility: auto;
+            }
+            .video-container {
+                @apply relative w-full max-w-2xl mx-auto bg-dark rounded-xl overflow-hidden shadow-lg;
+            }
+            .control-btn {
+                @apply px-4 py-2 rounded-lg font-medium transition-all duration-300 flex items-center gap-2;
+            }
+            .control-btn-primary {
+                @apply bg-primary text-white hover:bg-primary/90 active:bg-primary/80;
+            }
+            .control-btn-secondary {
+                @apply bg-gray-200 text-dark hover:bg-gray-300 active:bg-gray-400;
+            }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen font-sans text-dark">
+    <header class="bg-white shadow-sm py-6">
+        <div class="container mx-auto px-4 md:px-6">
+            <h1 class="text-[clamp(1.5rem,3vw,2.5rem)] font-bold text-center text-dark">
+                视频流通过Canvas渲染演示（修复版）
+            </h1>
+            <p class="text-center text-gray-600 mt-2">实时将摄像头视频流绘制到Canvas元素上</p>
+        </div>
+    </header>
+
+    <main class="container mx-auto px-4 md:px-6 py-8">
+        <div class="max-w-4xl mx-auto">
+            <!-- 视频和Canvas容器 -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+                <!-- 原始视频 -->
+                <div class="video-container">
+                    <h2 class="absolute top-0 left-0 bg-black/60 text-white px-3 py-1 text-sm z-10">
+                        原始视频
+                    </h2>
+                    <video id="video" autoplay muted playsinline class="w-full h-full object-cover"></video>
+                </div>
+                
+                <!-- Canvas渲染 -->
+                <div class="video-container">
+                    <h2 class="absolute top-0 left-0 bg-black/60 text-white px-3 py-1 text-sm z-10">
+                        Canvas渲染
+                    </h2>
+                    <canvas id="canvas" class="w-full h-full bg-gray-800"></canvas>
+                </div>
+            </div>
+
+            <!-- 控制面板 -->
+            <div class="bg-white rounded-xl shadow-md p-6 mb-8">
+                <h2 class="text-xl font-semibold mb-4 flex items-center gap-2">
+                    <i class="fa fa-sliders text-primary"></i> 控制面板
+                </h2>
+                
+                <div class="flex flex-wrap gap-4">
+                    <button id="startBtn" class="control-btn control-btn-primary">
+                        <i class="fa fa-play"></i> 开始摄像头
+                    </button>
+                    <button id="stopBtn" class="control-btn control-btn-secondary" disabled>
+                        <i class="fa fa-stop"></i> 停止
+                    </button>
+                    <button id="snapshotBtn" class="control-btn control-btn-secondary" disabled>
+                        <i class="fa fa-camera"></i> 截图
+                    </button>
+                    <button id="filterBtn" class="control-btn control-btn-secondary" disabled>
+                        <i class="fa fa-magic"></i> 切换滤镜
+                    </button>
+                </div>
+            </div>
+
+            <!-- 截图展示区 -->
+            <div id="snapshotContainer" class="hidden bg-white rounded-xl shadow-md p-6">
+                <h2 class="text-xl font-semibold mb-4 flex items-center gap-2">
+                    <i class="fa fa-image text-primary"></i> 截图
+                </h2>
+                <div id="snapshots" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+                    <!-- 截图会在这里显示 -->
+                </div>
+            </div>
+
+            <!-- 信息说明 -->
+            <div class="bg-blue-50 border-l-4 border-primary p-4 rounded-r-lg">
+                <h3 class="font-semibold text-primary flex items-center gap-2">
+                    <i class="fa fa-info-circle"></i> 修复说明
+                </h3>
+                <p class="text-gray-700 mt-2">
+                    修复了滤镜切换时Canvas变黑的问题，通过确保每次绘制前正确设置上下文状态，并在切换滤镜后重新启动绘制循环来解决此问题。
+                </p>
+            </div>
+        </div>
+    </main>
+
+    <footer class="bg-dark text-white py-6 mt-12">
+        <div class="container mx-auto px-4 md:px-6 text-center">
+            <p>© 2023 视频流Canvas渲染演示 | 使用HTML5、JavaScript和Tailwind CSS构建</p>
+        </div>
+    </footer>
+
+    <script>
+        // 获取DOM元素
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const startBtn = document.getElementById('startBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const snapshotBtn = document.getElementById('snapshotBtn');
+        const filterBtn = document.getElementById('filterBtn');
+        const snapshotContainer = document.getElementById('snapshotContainer');
+        const snapshots = document.getElementById('snapshots');
+
+        // 变量初始化
+        let stream = null;
+        let animationId = null;
+        let currentFilter = 'none';
+        const filters = [
+            'none', 
+            'grayscale(1)', 
+            'sepia(0.8)', 
+            'invert(1)', 
+            'hue-rotate(180deg)', 
+            'saturate(3)'
+        ];
+
+        // 设置Canvas尺寸与视频一致
+        function resizeCanvas() {
+            if (video.videoWidth > 0 && video.videoHeight > 0) {
+                // 确保Canvas内部尺寸与显示尺寸一致
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                
+                // 设置Canvas的CSS尺寸以匹配容器
+                const { width, height } = canvas.getBoundingClientRect();
+                canvas.style.width = `${width}px`;
+                canvas.style.height = `${height}px`;
+            }
+        }
+
+        // 绘制视频帧到Canvas
+        function drawVideoFrame() {
+            // 检查视频是否可以播放
+            if (!stream) {
+                return;
+            }
+            
+            try {
+                // 调整Canvas尺寸
+                resizeCanvas();
+                
+                // 清除Canvas
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                
+                // 保存上下文状态
+                ctx.save();
+                
+                // 应用当前滤镜
+                ctx.filter = currentFilter;
+                
+                // 绘制视频帧
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                
+                // 恢复上下文状态
+                ctx.restore();
+                
+            } catch (error) {
+                console.error('绘制帧时出错:', error);
+            }
+            
+            // 继续下一帧绘制
+            animationId = requestAnimationFrame(drawVideoFrame);
+        }
+
+        // 开始摄像头并渲染到Canvas
+        async function startCamera() {
+            try {
+                // 如果已有流，先停止
+                if (stream) {
+                    stopCamera();
+                }
+                
+                // 获取用户媒体设备（摄像头）
+                stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+                    audio: false
+                });
+                
+                // 将流分配给video元素
+                video.srcObject = stream;
+                
+                // 视频准备就绪后开始绘制
+                video.onloadedmetadata = () => {
+                    // 确保滤镜状态正确
+                    currentFilter = 'none';
+                    filterBtn.innerHTML = `<i class="fa fa-magic"></i> 滤镜: 正常`;
+                    
+                    // 开始绘制到Canvas
+                    if (animationId) {
+                        cancelAnimationFrame(animationId);
+                    }
+                    drawVideoFrame();
+                    
+                    // 更新按钮状态
+                    startBtn.disabled = true;
+                    stopBtn.disabled = false;
+                    snapshotBtn.disabled = false;
+                    filterBtn.disabled = false;
+                };
+            } catch (err) {
+                console.error('获取摄像头失败:', err);
+                alert('无法访问摄像头，请确保已授予权限并检查设备是否正常工作。');
+            }
+        }
+
+        // 停止摄像头和渲染
+        function stopCamera() {
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+                stream = null;
+            }
+            
+            if (animationId) {
+                cancelAnimationFrame(animationId);
+                animationId = null;
+            }
+            
+            // 清空Canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // 更新按钮状态
+            startBtn.disabled = false;
+            stopBtn.disabled = true;
+            snapshotBtn.disabled = true;
+            filterBtn.disabled = true;
+        }
+
+        // 从Canvas截取图像
+        function takeSnapshot() {
+            if (!animationId) return;
+            
+            // 创建图像元素
+            const img = document.createElement('img');
+            img.src = canvas.toDataURL('image/png');
+            img.className = 'w-full h-auto rounded-lg shadow-md hover:shadow-lg transition-shadow duration-300';
+            img.alt = 'Canvas截图';
+            
+            // 创建图像容器
+            const div = document.createElement('div');
+            div.className = 'relative group';
+            div.appendChild(img);
+            
+            // 添加删除按钮
+            const deleteBtn = document.createElement('button');
+            deleteBtn.innerHTML = '<i class="fa fa-times text-white"></i>';
+            deleteBtn.className = 'absolute top-2 right-2 bg-red-500 rounded-full w-8 h-8 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300';
+            deleteBtn.onclick = () => div.remove();
+            div.appendChild(deleteBtn);
+            
+            // 添加到展示区
+            snapshots.prepend(div);
+            snapshotContainer.classList.remove('hidden');
+        }
+
+        // 切换滤镜效果 - 修复的核心部分
+        function toggleFilter() {
+            if (!animationId) return;
+            
+            // 取消当前动画帧
+            cancelAnimationFrame(animationId);
+            
+            // 计算下一个滤镜
+            const currentIndex = filters.indexOf(currentFilter);
+            const nextIndex = (currentIndex + 1) % filters.length;
+            currentFilter = filters[nextIndex];
+            
+            // 更新按钮文本显示当前滤镜
+            const filterName = currentFilter.split('(')[0] || '正常';
+            filterBtn.innerHTML = `<i class="fa fa-magic"></i> 滤镜: ${filterName}`;
+            
+            // 重新启动绘制循环以应用新滤镜
+            animationId = requestAnimationFrame(drawVideoFrame);
+        }
+
+        // 事件监听
+        startBtn.addEventListener('click', startCamera);
+        stopBtn.addEventListener('click', stopCamera);
+        snapshotBtn.addEventListener('click', takeSnapshot);
+        filterBtn.addEventListener('click', toggleFilter);
+
+        // 窗口大小变化时调整Canvas
+        window.addEventListener('resize', () => {
+            if (stream) {
+                resizeCanvas();
+            }
+        });
+
+        // 页面加载时初始化Canvas尺寸
+        window.addEventListener('load', resizeCanvas);
+    </script>
+</body>
+</html>

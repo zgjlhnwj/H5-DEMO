@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>test-merge-json</title>
+</head>
+
+<body>
+    测试合并json
+</body>
+
+</html>
+<script>
+    let json4old = {
+        // 互动id
+        actId: 1234567890,
+        // 互动类型
+        actTempId: 123213123,
+        // 互动开始消息
+        interaction: [
+            {
+                startTime: 1,
+                body: '{""liveMode":"live","receiveTimeStamp":1755779344403,"actId":"1011009063452803072","actTime":240,"actTempId":"172693","timestamp":1755779344385}',
+                traceid: 'aaaaa',
+                "command": "START",
+                "module": "START",
+
+            }
+        ],
+        // 互动下行消息
+        downStream: {
+            ANSWER: {
+                ANSWER: [
+                    {
+                        "body": "{\"actId\":\"1011009063452803072\",\"queState\":[{\"queId\":\"1\",\"state\":\"RIGHT\",\"analysis\":\"\"}],\"timestamp\":1755779858713}",
+                        "command": "ANSWER",
+                        "module": "ANSWER",
+                        "parentType": "interaction",
+                        "stuId": null,
+                        "traceid": "bbbbb",
+                        "type": "pkGame",
+                    }
+                ]
+            },
+            RANK: {
+                PK_RANK: [
+                    { module: 'PK_RANK', command: 'PK_RANK', traceid: 'ddddd-1', body: '{"action":"control","age":"10"}' },
+                ]
+            }
+
+        },
+        // 互动上行消息
+        upStream: {
+            ANSWER: {
+                ANSWER: [
+                    {
+                        traceid: 'eeeee',
+                        "command": "ANSWER",
+                        "module": "ANSWER",
+                    },
+                    {
+                        traceid: 'fffff',
+                        "command": "ANSWER",
+                        "module": "ANSWER",
+                    }
+                ]
+            }
+        }
+    }
+
+    let json4new = {
+        // 互动id
+        actId: 1234567890,
+        // 互动类型
+        actTempId: 123213123,
+        // 互动开始消息
+        interaction: [
+            {
+                startTime: 1,
+                body: '{""liveMode":"live","receiveTimeStamp":1755779344403,"actId":"1011009063452803072","actTime":240,"actTempId":"172693","timestamp":1755779344385}',
+                traceid: 'aaaaa',
+                "command": "START",
+                "module": "START",
+
+            }
+        ],
+        // 互动下行消息
+        downStream: {
+            ANSWER: {
+                ANSWER: [
+                    {
+                        "body": "{\"actId\":\"1011009063452803072\",\"queState\":[{\"queId\":\"1\",\"state\":\"RIGHT\",\"analysis\":\"\"}],\"timestamp\":1755779858713}",
+                        "command": "ANSWER",
+                        "module": "ANSWER",
+                        "parentType": "interaction",
+                        "stuId": null,
+                        "traceid": "bbbbb",
+                        "type": "pkGame",
+                    }
+                ]
+            },
+            STOP: {
+                STOP: [
+                    {
+                        "command": "STOP",
+                        "module": "STOP",
+                        traceid: 'ccccc',
+                    }
+                ],
+            },
+            RANK: {
+                PK_RANK: [
+                    { module: 'PK_RANK', command: 'PK_RANK', traceid: 'ddddd-1', body: '{"action":"control","age":"20"}' },
+                    { module: 'PK_RANK', command: 'PK_RANK', traceid: 'ddddd-2', body: '{"action":"start","age":"20"}' },
+                    { module: 'PK_RANK', command: 'PK_RANK', traceid: 'ddddd-3', body: '{"action":"stop","age":"20"}' },
+                ]
+            }
+
+        },
+        // 互动上行消息
+        upStream: {
+            ANSWER: {
+                ANSWER: [
+                    {
+                        traceid: 'eeeee',
+                        "command": "ANSWER",
+                        "module": "ANSWER",
+                    },
+                    {
+                        traceid: 'fffff',
+                        "command": "ANSWER",
+                        "module": "ANSWER",
+                    }
+                ]
+            }
+        }
+    }
+    /**
+     * 合并两个JSON对象，优先保留新对象中的数据
+     * @param {Object} currJsonObject - 旧JSON对象
+     * @param {Object} newJsonObject - 新JSON对象
+     * @returns {Object} 合并后的JSON对象
+     */
+    const recoverJsonMerge = (currJsonObject, newJsonObject) => {
+        // 如果新对象不存在，返回旧对象
+        if (!newJsonObject) return currJsonObject;
+
+        // 创建结果对象
+        const result = { ...currJsonObject };
+
+        // 遍历新对象的所有键
+        for (const key in newJsonObject) {
+            // 如果新对象中的键不存在于旧对象中，直接添加
+            if (!(key in currJsonObject)) {
+                result[key] = newJsonObject[key];
+                continue;
+            }
+
+            const currValue = currJsonObject[key];
+            const newValue = newJsonObject[key];
+
+            // 检查值的类型
+            if (typeof currValue === 'object' && typeof newValue === 'object' && currValue !== null && newValue !== null) {
+                // 如果都是数组
+                if (Array.isArray(currValue) && Array.isArray(newValue)) {
+                    // 对于数组，我们需要进行特殊处理
+                    // 这里我们假设数组中的对象有唯一标识符traceid
+                    result[key] = mergeArrays(currValue, newValue);
+                } else if (Array.isArray(currValue) !== Array.isArray(newValue)) {
+                    // 如果一个是数组，一个不是，优先使用新对象的值
+                    result[key] = newValue;
+                } else {
+                    // 如果都是对象但不是数组，递归合并
+                    result[key] = recoverJsonMerge(currValue, newValue);
+                }
+            } else {
+                // 如果不是对象，直接使用新对象的值
+                result[key] = newValue;
+            }
+        }
+
+        return result;
+    };
+
+    /**
+     * 合并两个数组，根据traceid进行匹配
+     * @param {Array} oldArray - 旧数组
+     * @param {Array} newArray - 新数组
+     * @returns {Array} 合并后的数组
+     */
+    const mergeArrays = (oldArray, newArray) => {
+        // 创建一个map，用于快速查找旧数组中的元素
+        const oldMap = new Map();
+        oldArray.forEach(item => {
+            if (item && item.traceid) {
+                oldMap.set(item.traceid, item);
+            }
+        });
+
+        // 合并数组
+        const mergedArray = [];
+        newArray.forEach(newItem => {
+            if (newItem && newItem.traceid && oldMap.has(newItem.traceid)) {
+                // 如果新元素在旧数组中存在，递归合并
+                mergedArray.push(recoverJsonMerge(oldMap.get(newItem.traceid), newItem));
+                oldMap.delete(newItem.traceid);
+            } else {
+                // 否则直接添加新元素
+                mergedArray.push(newItem);
+            }
+        });
+
+        // 添加旧数组中未匹配的元素
+        oldMap.forEach(item => {
+            mergedArray.push(item);
+        });
+
+        return mergedArray;
+    };
+
+    // 测试合并功能
+    const mergedJson = recoverJsonMerge(json4old, json4new);
+    console.log('合并后的JSON:', mergedJson);
+
+    let downStream = {
+        // 互动id
+        actId: 1234567890,
+        // 互动类型
+        actTempId: 123213123,
+        // 互动开始消息
+        interaction: [
+            {
+                startTime: 1,
+                body: '{"liveMode":"live","receiveTimeStamp":1755779344403,"actId":"1011009063452803072","actTime":240,"actTempId":"172693","timestamp":1755779344385}',
+                traceid: 'aaaaa',
+                "command": "START",
+                "module": "START",
+            }
+        ],
+        // 互动下行消息
+        downStream: {
+            ANSWER: {
+                ANSWER: [
+                    {
+                        "body": "{\"actId\":\"1011009063452803072\",\"queState\":[{\"queId\":\"1\",\"state\":\"RIGHT\",\"analysis\":\"\"}],\"timestamp\":1755779858713}",
+                        "command": "ANSWER",
+                        "module": "ANSWER",
+                        "parentType": "interaction",
+                        "stuId": null,
+                        "traceid": "bbbbb",
+                        "type": "pkGame",
+                    }
+                ]
+            },
+            STOP: {
+                STOP: [
+                    {
+                        "body": "{\"actId\":\"1011009063452803072\",\"queState\":[{\"queId\":\"1\",\"state\":\"RIGHT\",\"analysis\":\"\"}],\"timestamp\":1755779858713}",
+                        "command": "STOP",
+                        "module": "STOP",
+                        traceid: 'ccccc',
+                    }
+                ],
+            },
+            RANK: {
+                PK_RANK: [
+                    { module: 'PK_RANK', command: 'PK_RANK', traceid: 'ddddd-1', body: '{"action":"control","age":"20"}' },
+                    { module: 'PK_RANK', command: 'PK_RANK', traceid: 'ddddd-2', body: '{"action":"start","age":"20"}' },
+                    { module: 'PK_RANK', command: 'PK_RANK', traceid: 'ddddd-3', body: '{"action":"stop","age":"20"}' },
+                ]
+            }
+
+        },
+        // 互动上行消息
+        upStream: {
+            ANSWER: {
+                ANSWER: [
+                    {
+                        traceid: 'eeeee',
+                        "command": "ANSWER",
+                        "module": "ANSWER",
+                        "body": "{\"actId\":\"1011009063452803072\",\"queState\":[{\"queId\":\"1\",\"state\":\"RIGHT\",\"analysis\":\"\"}],\"timestamp\":1755779858713}",
+
+                    },
+                    {
+                        traceid: 'fffff',
+                        "command": "ANSWER",
+                        "module": "ANSWER",
+                    }
+                ]
+            }
+        },
+        testNode: {
+            traceid: 'eeeee',
+            "command": "ANSWER",
+            "module": "ANSWER",
+            "body": "{\"actId\":\"1011009063452803072\",\"queState\":[{\"queId\":\"1\",\"state\":\"RIGHT\",\"analysis\":\"\"}],\"timestamp\":1755779858713}",
+
+        }
+    }
+
+
+
+    // 添加处理JSON数据的函数
+    function processJsonData(data) {
+        // 检查是否是对象
+        if (typeof data === 'object' && data !== null) {
+            // 检查是否符合条件的对象
+            if (data.module && data.command && data.body && typeof data.body === 'string') {
+                try {
+                    // 尝试解析body
+                    data.body = JSON.parse(data.body);
+                } catch (e) {
+                    console.error('解析body失败:', e, '数据:', data);
+                }
+            }
+
+            // 递归处理对象的所有属性
+            if (Array.isArray(data)) {
+                data.forEach(processJsonData);
+            } else {
+                Object.values(data).forEach(processJsonData);
+            }
+        }
+        return data;
+    }
+
+    // 执行处理
+    let processedDownStream = processJsonData(downStream);
+    console.log('处理后的JSON:', Object.hasOwn(processedDownStream, 'interaction'));
+    console.log('downStream对象引用:', Object.hasOwn(processedDownStream, 'testNode1'));
+    console.log('downStream与processedDownStream是否为同一引用:', downStream === processedDownStream);
+
+</script>

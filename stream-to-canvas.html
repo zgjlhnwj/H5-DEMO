@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>带日志的视频流Canvas渲染</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+    <style>
+        .container {
+            max-width: 1000px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .canvas-wrapper {
+            position: relative;
+            width: 100%;
+            background: #000;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        #videoCanvas {
+            width: 100%;
+            display: block;
+        }
+        .status-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            background: rgba(0,0,0,0.7);
+        }
+        .controls {
+            margin: 20px 0;
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        button {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .start-btn {
+            background: #4CAF50;
+            color: white;
+        }
+        .stop-btn {
+            background: #f44336;
+            color: white;
+        }
+        button:disabled {
+            background: #cccccc;
+            cursor: not-allowed;
+        }
+        .log-panel {
+            margin-top: 20px;
+            background: #2d2d2d;
+            color: #f0f0f0;
+            padding: 15px;
+            border-radius: 8px;
+            max-height: 300px;
+            overflow-y: auto;
+            font-family: monospace;
+            font-size: 14px;
+        }
+        .log-entry {
+            margin: 5px 0;
+            padding: 3px 0;
+            border-bottom: 1px solid #444;
+        }
+        .log-time {
+            color: #61dafb;
+        }
+        .log-info {
+            color: #aaffaa;
+        }
+        .log-warning {
+            color: #ffffaa;
+        }
+        .log-error {
+            color: #ffaaaa;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1 class="text-2xl font-bold mb-4">视频流Canvas渲染（带日志）</h1>
+        
+        <div class="canvas-wrapper">
+            <canvas id="videoCanvas" width="1280" height="720"></canvas>
+            <div id="initialStatus" class="status-overlay">
+                <p><i class="fa fa-video-camera"></i> 点击"启动摄像头"按钮开始</p>
+            </div>
+            <div id="loadingStatus" class="status-overlay hidden">
+                <p><i class="fa fa-circle-o-notch fa-spin"></i> 正在启动摄像头...</p>
+            </div>
+            <div id="errorStatus" class="status-overlay hidden">
+                <p><i class="fa fa-exclamation-triangle"></i> 发生错误，请查看日志</p>
+            </div>
+        </div>
+        
+        <div class="controls">
+            <button id="startBtn" class="start-btn">
+                <i class="fa fa-play"></i> 启动摄像头
+            </button>
+            <button id="stopBtn" class="stop-btn" disabled>
+                <i class="fa fa-stop"></i> 停止摄像头
+            </button>
+        </div>
+        
+        <div class="log-panel">
+            <h3 class="text-lg mb-2">执行日志</h3>
+            <div id="logContainer"></div>
+        </div>
+    </div>
+
+    <script>
+        // DOM元素
+        const canvas = document.getElementById('videoCanvas');
+        const ctx = canvas.getContext('2d');
+        const startBtn = document.getElementById('startBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const initialStatus = document.getElementById('initialStatus');
+        const loadingStatus = document.getElementById('loadingStatus');
+        const errorStatus = document.getElementById('errorStatus');
+        const logContainer = document.getElementById('logContainer');
+        
+        // 全局变量
+        let stream = null;
+        let hiddenVideo = null;
+        let animationId = null;
+        let frameCount = 0; // 用于统计绘制帧数
+        
+        // 日志工具函数
+        function log(message, type = 'info') {
+            const timestamp = new Date().toISOString().split('T')[1];
+            const logEntry = document.createElement('div');
+            logEntry.className = `log-entry log-${type}`;
+            logEntry.innerHTML = `<span class="log-time">[${timestamp}]</span> ${message}`;
+            logContainer.prepend(logEntry);
+            
+            // 控制台同时输出
+            switch(type) {
+                case 'info': console.log(`[INFO] ${message}`); break;
+                case 'warning': console.warn(`[WARN] ${message}`); break;
+                case 'error': console.error(`[ERROR] ${message}`); break;
+            }
+        }
+        
+        // 初始化
+        function init() {
+            log('页面初始化完成，等待用户操作');
+            log(`Canvas尺寸: ${canvas.width}x${canvas.height}`);
+            
+            // 检查浏览器支持
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                log('当前浏览器不支持getUserMedia API', 'error');
+                showError('浏览器不支持摄像头访问，请使用现代浏览器');
+                startBtn.disabled = true;
+            } else {
+                log('浏览器支持getUserMedia API');
+            }
+        }
+        
+        // 创建隐藏的video元素
+        function createHiddenVideo() {
+            log('创建隐藏的video元素');
+            const video = document.createElement('video');
+            video.autoplay = true;
+            video.muted = true;
+            video.playsInline = true;
+            
+            // 视频事件监听
+            video.addEventListener('loadedmetadata', () => {
+                log(`视频元数据加载完成，尺寸: ${video.videoWidth}x${video.videoHeight}`);
+                // 调整Canvas尺寸匹配视频
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                log(`已调整Canvas尺寸为: ${canvas.width}x${canvas.height}`);
+            });
+            
+            video.addEventListener('canplay', () => {
+                log('视频可以开始播放了 (canplay事件)');
+            });
+            
+            video.addEventListener('play', () => {
+                log('视频开始播放 (play事件)');
+            });
+            
+            video.addEventListener('error', (e) => {
+                log(`视频元素错误: ${e.target.error.message}`, 'error');
+                showError(`视频错误: ${e.target.error.message}`);
+            });
+            
+            return video;
+        }
+        
+        // 绘制视频帧到Canvas
+        function drawFrame() {
+            // 检查视频状态
+            if (!hiddenVideo) {
+                log('hiddenVideo不存在，停止绘制', 'warning');
+                return;
+            }
+            
+            if (hiddenVideo.paused || hiddenVideo.ended) {
+                log(`视频处于暂停或结束状态，paused: ${hiddenVideo.paused}, ended: ${hiddenVideo.ended}`, 'warning');
+                return;
+            }
+            
+            try {
+                // 清除Canvas
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+                console.error(hiddenVideo, ctx, canvas)
+                
+                // 绘制视频帧
+                ctx.drawImage(hiddenVideo, 0, 0, canvas.width, canvas.height);
+                
+                frameCount++;
+                // 每100帧输出一次日志，避免日志过多
+                if (frameCount % 100 === 0) {
+                    log(`已绘制 ${frameCount} 帧`);
+                }
+                
+                // 继续下一帧
+                animationId = requestAnimationFrame(drawFrame);
+            } catch (error) {
+                log(`绘制帧时出错: ${error.message}`, 'error');
+            }
+        }
+        
+        // 启动摄像头
+        async function startCamera() {
+            log('用户点击了"启动摄像头"按钮');
+            
+            // 更新UI状态
+            initialStatus.classList.add('hidden');
+            errorStatus.classList.add('hidden');
+            loadingStatus.classList.remove('hidden');
+            startBtn.disabled = true;
+            stopBtn.disabled = false;
+            
+            try {
+                // 如果已有流，先停止
+                if (stream) {
+                    log('已有视频流存在，先停止它');
+                    stopCamera(false);
+                }
+                
+                // 创建隐藏的video元素
+                hiddenVideo = createHiddenVideo();
+                
+                // 请求摄像头权限
+                log('请求摄像头权限...');
+                const constraints = {
+                    video: { 
+                        width: { ideal: 1280 }, 
+                        height: { ideal: 720 },
+                        facingMode: 'user'
+                    },
+                    audio: false
+                };
+                log(`请求媒体约束: ${JSON.stringify(constraints)}`);
+                
+                stream = await navigator.mediaDevices.getUserMedia(constraints);
+                log('成功获取视频流');
+                
+                // 输出流信息
+                const tracks = stream.getTracks();
+                tracks.forEach((track, index) => {
+                    log(`流轨道 ${index}: 类型=${track.kind}, 标签=${track.label}, 状态=${track.readyState}`);
+                });
+                
+                // 将流分配给隐藏的video元素
+                hiddenVideo.srcObject = stream;
+                log('已将视频流分配给hiddenVideo元素');
+                
+                // 手动触发播放（保险措施）
+                try {
+                    await hiddenVideo.play();
+                    log('手动触发视频播放成功');
+                } catch (playError) {
+                    log(`手动播放视频失败: ${playError.message}`, 'warning');
+                }
+                
+                // 开始绘制循环
+                frameCount = 0;
+                animationId = requestAnimationFrame(drawFrame);
+                log('已启动绘制循环');
+                
+                // 隐藏加载状态
+                loadingStatus.classList.add('hidden');
+                
+            } catch (error) {
+                log(`获取摄像头失败: ${error.name} - ${error.message}`, 'error');
+                
+                // 显示错误状态
+                loadingStatus.classList.add('hidden');
+                errorStatus.classList.remove('hidden');
+                
+                // 重置按钮状态
+                startBtn.disabled = false;
+                stopBtn.disabled = true;
+                
+                // 详细错误信息
+                let errorDetails = '';
+                switch(error.name) {
+                    case 'NotAllowedError':
+                        errorDetails = '用户拒绝了摄像头权限，请在浏览器设置中启用';
+                        break;
+                    case 'NotFoundError':
+                        errorDetails = '未找到可用的摄像头设备';
+                        break;
+                    case 'NotSupportedError':
+                        errorDetails = '浏览器不支持摄像头访问';
+                        break;
+                    case 'AbortError':
+                        errorDetails = '请求被中止，可能是由于设备被占用';
+                        break;
+                    default:
+                        errorDetails = '未知错误';
+                }
+                log(`错误详情: ${errorDetails}`, 'error');
+            }
+        }
+        
+        // 停止摄像头
+        function stopCamera(updateUI = true) {
+            log('停止摄像头');
+            
+            // 停止动画帧
+            if (animationId) {
+                cancelAnimationFrame(animationId);
+                animationId = null;
+                log('已停止绘制循环');
+            }
+            
+            // 停止视频流
+            if (stream) {
+                const tracks = stream.getTracks();
+                tracks.forEach(track => {
+                    track.stop();
+                    log(`已停止轨道: ${track.kind}`);
+                });
+                stream = null;
+            }
+            
+            // 清理video元素
+            if (hiddenVideo) {
+                hiddenVideo.srcObject = null;
+                hiddenVideo = null;
+                log('已清理hiddenVideo元素');
+            }
+            
+            // 清空Canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            log('已清空Canvas');
+            
+            // 更新UI
+            if (updateUI) {
+                loadingStatus.classList.add('hidden');
+                errorStatus.classList.add('hidden');
+                initialStatus.classList.remove('hidden');
+                
+                startBtn.disabled = false;
+                stopBtn.disabled = true;
+            }
+        }
+        
+        // 显示错误信息
+        function showError(message) {
+            errorStatus.innerHTML = `<p><i class="fa fa-exclamation-triangle"></i> ${message}</p>`;
+            errorStatus.classList.remove('hidden');
+            loadingStatus.classList.add('hidden');
+            initialStatus.classList.add('hidden');
+        }
+        
+        // 事件监听
+        startBtn.addEventListener('click', startCamera);
+        stopBtn.addEventListener('click', () => stopCamera(true));
+        
+        // 页面加载完成后初始化
+        window.addEventListener('load', init);
+        
+        // 窗口关闭时清理资源
+        window.addEventListener('beforeunload', () => {
+            log('页面即将关闭，清理资源');
+            stopCamera(false);
+        });
+    </script>
+</body>
+</html>
